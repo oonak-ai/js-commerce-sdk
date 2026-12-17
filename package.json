@@ -1,0 +1,82 @@
+{
+  "name": "@oonak/commerce-sdk",
+  "version": "0.1.0",
+  "description": "Zero-dependency TypeScript SDK for HDM.TAX fiscal e-receipts and Armenian vPOS payment signing (ACBA WAY4, ISO 4217 currency helpers) in Node.js, Next.js, Bun, and Edge runtimes.",
+  "keywords": [
+    "oonak",
+    "oonatools",
+    "armenia",
+    "hdm",
+    "hdm-tax",
+    "fiscal-receipt",
+    "armenian-payments",
+    "acba",
+    "way4",
+    "vpos",
+    "amd",
+    "typescript",
+    "sdk"
+  ],
+  "homepage": "https://oonatools.oonak.ai/tools/js-commerce-sdk",
+  "bugs": {
+    "url": "https://github.com/oonak-ai/js-commerce-sdk/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oonak-ai/js-commerce-sdk.git"
+  },
+  "license": "MIT",
+  "author": "Oonak / Future Systems LLC <hello@oonak.ai> (https://oonak.ai)",
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    },
+    "./hdm": {
+      "types": "./dist/esm/hdm/index.d.ts",
+      "import": "./dist/esm/hdm/index.js",
+      "require": "./dist/cjs/hdm/index.js"
+    },
+    "./acba-way4": {
+      "types": "./dist/esm/acba-way4/index.d.ts",
+      "import": "./dist/esm/acba-way4/index.js",
+      "require": "./dist/cjs/acba-way4/index.js"
+    },
+    "./currency": {
+      "types": "./dist/esm/currency.d.ts",
+      "import": "./dist/esm/currency.js",
+      "require": "./dist/cjs/currency.js"
+    }
+  },
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build:esm": "tsc -p tsconfig.esm.json",
+    "build:cjs": "tsc -p tsconfig.cjs.json && node -e \"require('node:fs').writeFileSync('dist/cjs/package.json', JSON.stringify({ type: 'commonjs' }, null, 2) + '\\n')\"",
+    "build": "npm run clean && npm run build:esm && npm run build:cjs",
+    "test": "node --test tests/*.test.ts",
+    "test:cjs": "node -e \"const sdk = require('./dist/cjs/index.js'); const hdm = require('./dist/cjs/hdm/index.js'); const acba = require('./dist/cjs/acba-way4/index.js'); if (!sdk.HdmTaxClient || !hdm.HdmTaxClient || !acba.buildMacSource) process.exit(1); console.log('CJS OK');\"",
+    "prepublishOnly": "npm run build && npm run typecheck && npm test && npm run test:cjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
