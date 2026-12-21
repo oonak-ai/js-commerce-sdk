@@ -1,7 +1,7 @@
 {
   "name": "@oonak/commerce-sdk",
-  "version": "0.1.0",
-  "description": "Zero-dependency TypeScript SDK for HDM.TAX fiscal e-receipts and Armenian vPOS payment signing (ACBA WAY4, ISO 4217 currency helpers) in Node.js, Next.js, Bun, and Edge runtimes.",
+  "version": "0.2.0",
+  "description": "Zero-dependency TypeScript SDK for HDM.TAX fiscal e-receipts and all 9 Armenian payment gateways (ACBA WAY4, Ameriabank vPOS, Inecobank, ArCa IPay / AraratBank / Converse / ArmEconomBank, Idram, Telcell, FastShift) in Node.js, Next.js, Bun, and Edge runtimes.",
   "keywords": [
     "oonak",
     "oonatools",
@@ -12,6 +12,15 @@
     "armenian-payments",
     "acba",
     "way4",
+    "ameriabank",
+    "inecobank",
+    "arca",
+    "araratbank",
+    "conversebank",
+    "armeconombank",
+    "idram",
+    "telcell",
+    "fastshift",
     "vpos",
     "amd",
     "typescript",
@@ -59,6 +68,36 @@
       "import": "./dist/esm/acba-way4/index.js",
       "require": "./dist/cjs/acba-way4/index.js"
     },
+    "./ameria-vpos": {
+      "types": "./dist/esm/ameria-vpos/index.d.ts",
+      "import": "./dist/esm/ameria-vpos/index.js",
+      "require": "./dist/cjs/ameria-vpos/index.js"
+    },
+    "./ineco": {
+      "types": "./dist/esm/ineco/index.d.ts",
+      "import": "./dist/esm/ineco/index.js",
+      "require": "./dist/cjs/ineco/index.js"
+    },
+    "./arca-ipay": {
+      "types": "./dist/esm/arca-ipay/index.d.ts",
+      "import": "./dist/esm/arca-ipay/index.js",
+      "require": "./dist/cjs/arca-ipay/index.js"
+    },
+    "./idram": {
+      "types": "./dist/esm/idram/index.d.ts",
+      "import": "./dist/esm/idram/index.js",
+      "require": "./dist/cjs/idram/index.js"
+    },
+    "./telcell": {
+      "types": "./dist/esm/telcell/index.d.ts",
+      "import": "./dist/esm/telcell/index.js",
+      "require": "./dist/cjs/telcell/index.js"
+    },
+    "./fastshift": {
+      "types": "./dist/esm/fastshift/index.d.ts",
+      "import": "./dist/esm/fastshift/index.js",
+      "require": "./dist/cjs/fastshift/index.js"
+    },
     "./currency": {
       "types": "./dist/esm/currency.d.ts",
       "import": "./dist/esm/currency.js",
@@ -72,7 +111,7 @@
     "build:cjs": "tsc -p tsconfig.cjs.json && node -e \"require('node:fs').writeFileSync('dist/cjs/package.json', JSON.stringify({ type: 'commonjs' }, null, 2) + '\\n')\"",
     "build": "npm run clean && npm run build:esm && npm run build:cjs",
     "test": "node --test tests/*.test.ts",
-    "test:cjs": "node -e \"const sdk = require('./dist/cjs/index.js'); const hdm = require('./dist/cjs/hdm/index.js'); const acba = require('./dist/cjs/acba-way4/index.js'); if (!sdk.HdmTaxClient || !hdm.HdmTaxClient || !acba.buildMacSource) process.exit(1); console.log('CJS OK');\"",
+    "test:cjs": "node -e \"const sdk = require('./dist/cjs/index.js'); const mods = ['./dist/cjs/hdm/index.js','./dist/cjs/acba-way4/index.js','./dist/cjs/ameria-vpos/index.js','./dist/cjs/ineco/index.js','./dist/cjs/arca-ipay/index.js','./dist/cjs/idram/index.js','./dist/cjs/telcell/index.js','./dist/cjs/fastshift/index.js'].map(require); if (!sdk.HdmTaxClient || !sdk.AmeriaVposClient || !sdk.InecoClient || !sdk.ArcaIpayClient || !sdk.FastshiftClient || !sdk.buildIdramCheckoutForm || !sdk.buildTelcellCheckoutForm || mods.some((m) => !m)) process.exit(1); console.log('CJS OK');\"",
     "prepublishOnly": "npm run build && npm run typecheck && npm test && npm run test:cjs"
   },
   "devDependencies": {

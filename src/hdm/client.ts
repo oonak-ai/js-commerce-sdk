@@ -22,7 +22,7 @@ import type {
   RefundRequestInput,
 } from './types.js';
 
-export const USER_AGENT = 'OonaTools-JS-CommerceSDK/0.1.0';
+export const USER_AGENT = 'OonaTools-JS-CommerceSDK/0.2.0';
 const DEFAULT_BASE_URL = 'https://hdm.tax';
 const SUPPORTED_LANGUAGES = new Set<HdmLanguage>(['hy', 'en', 'ru']);
 
