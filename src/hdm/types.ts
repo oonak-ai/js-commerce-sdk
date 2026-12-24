@@ -49,7 +49,10 @@ export interface ReceiptItemInput {
 }
 
 export interface ReceiptRequestInput {
-  uniqueCode: string;
+  /** Required unless `idempotencyKey` is provided (server derives `idem` + sha256(key)). */
+  uniqueCode?: string;
+  /** Optional `Idempotency-Key` HTTP header for safe retries on HDM.TAX. */
+  idempotencyKey?: string | null;
   items: readonly ReceiptItemInput[];
   cashAmount?: number;
   cardAmount?: number;
@@ -73,7 +76,10 @@ export interface RefundItemInput {
 export interface RefundRequestInput {
   receiptId: number | string;
   returnItemList: readonly RefundItemInput[];
-  uniqueCode: string;
+  /** Required unless `idempotencyKey` is provided (server derives `idem` + sha256(key)). */
+  uniqueCode?: string;
+  /** Optional `Idempotency-Key` HTTP header for safe retries on HDM.TAX. */
+  idempotencyKey?: string | null;
   cashAmountForReturn?: number;
   cardAmountForReturn?: number;
   prePaymentAmountForReturn?: number;

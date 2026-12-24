@@ -2,6 +2,7 @@ import { normalizeCurrency } from '../currency.js';
 import type { FetchLike } from '../hdm/types.js';
 import {
   cleanDescription,
+  isSafeHttpsRedirectUrl,
   normalizeHttpsBaseUrl,
   requestJson,
   resolveFetch,
@@ -192,11 +193,11 @@ export class FastshiftClient {
       };
     }
 
-    if (!Number.isFinite(input.amount) || input.amount <= 0) {
+    if (!Number.isFinite(input.amount) || input.amount <= 0 || Math.round(input.amount) <= 0) {
       return {
         ok: false,
         code: 'INVALID_AMOUNT',
-        message: 'Payment amount must be greater than zero.',
+        message: 'Payment amount must round to at least 1 AMD.',
       };
     }
 
@@ -258,6 +259,15 @@ export class FastshiftClient {
         ok: false,
         code: 'REGISTER_FAILED',
         message: `FastShift order registration failed: ${errDetail}`,
+        raw: data,
+      };
+    }
+
+    if (!isSafeHttpsRedirectUrl(redirectUrl)) {
+      return {
+        ok: false,
+        code: 'INVALID_REDIRECT_URL',
+        message: 'FastShift returned a non-HTTPS or invalid redirect_url.',
         raw: data,
       };
     }

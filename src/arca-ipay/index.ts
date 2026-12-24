@@ -3,6 +3,7 @@ import type { FetchLike } from '../hdm/types.js';
 import {
   appendQueryParams,
   cleanDescription,
+  isSafeHttpsRedirectUrl,
   normalizeHttpsBaseUrl,
   requestJson,
   resolveFetch,
@@ -353,6 +354,15 @@ export class ArcaIpayClient {
         ok: false,
         code: String(errorCode),
         message: `${this.bankName} order registration failed: ${errorMessage || `errorCode ${errorCode}`}`,
+        raw: data,
+      };
+    }
+
+    if (!isSafeHttpsRedirectUrl(formUrl)) {
+      return {
+        ok: false,
+        code: 'INVALID_REDIRECT_URL',
+        message: `${this.bankName} returned a non-HTTPS or invalid formUrl.`,
         raw: data,
       };
     }

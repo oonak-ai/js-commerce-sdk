@@ -1,6 +1,12 @@
 import { normalizeCurrency, toMinorUnits, toNumericCurrency, type CurrencyAlpha } from '../currency.js';
 import type { FetchLike } from '../hdm/types.js';
-import { cleanDescription, normalizeHttpsBaseUrl, requestJson, resolveFetch } from '../internal/http-crypto.js';
+import {
+  cleanDescription,
+  isSafeHttpsRedirectUrl,
+  normalizeHttpsBaseUrl,
+  requestJson,
+  resolveFetch,
+} from '../internal/http-crypto.js';
 import {
   makeFailedStatus,
   type GatewayLanguage,
@@ -294,6 +300,15 @@ export class InecoClient {
         ok: false,
         code: String(errorCode),
         message: `Inecobank registration failed: ${errorMessage || `errorCode ${errorCode}`}`,
+        raw: data,
+      };
+    }
+
+    if (!isSafeHttpsRedirectUrl(formUrl)) {
+      return {
+        ok: false,
+        code: 'INVALID_REDIRECT_URL',
+        message: 'Inecobank returned a non-HTTPS or invalid formUrl.',
         raw: data,
       };
     }

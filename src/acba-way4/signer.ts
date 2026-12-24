@@ -52,7 +52,9 @@ export function normalizeAlgorithm(algorithm: string): Way4MacAlgorithm {
   if (algo === 'sha1' || algo === 'sha256' || algo === 'sha512') {
     return algo;
   }
-  return 'sha1';
+  throw new Error(
+    `Unsupported ACBA WAY4 MAC algorithm "${algorithm}". Expected "sha1", "sha256", or "sha512".`,
+  );
 }
 
 function toWebCryptoHash(algo: Way4MacAlgorithm): 'SHA-1' | 'SHA-256' | 'SHA-512' {
@@ -126,17 +128,28 @@ export function buildMacSource(
 /** Resolve the secret key bytes according to `auto`, `hex`, or `raw` format. */
 export function resolveKeyBytes(secret: string, keyFormat: Way4KeyFormat = 'auto'): Uint8Array<ArrayBuffer> {
   const trimmed = secret.trim();
+  if (trimmed === '') {
+    throw new Error('ACBA WAY4 secret key must not be empty.');
+  }
   const format = keyFormat.trim().toLowerCase();
   if (format === 'raw') {
     return utf8ToBytes(trimmed);
   }
   if (format === 'hex') {
-    return isHexString(trimmed) ? hexToBytes(trimmed) : utf8ToBytes(trimmed);
-  }
-  if (trimmed.length >= 28 && isHexString(trimmed)) {
+    if (!isHexString(trimmed)) {
+      throw new Error('ACBA WAY4 secret key is not valid even-length hex for keyFormat="hex".');
+    }
     return hexToBytes(trimmed);
   }
-  return utf8ToBytes(trimmed);
+  if (format === 'auto') {
+    if (trimmed.length >= 28 && isHexString(trimmed)) {
+      return hexToBytes(trimmed);
+    }
+    return utf8ToBytes(trimmed);
+  }
+  throw new Error(
+    `Unsupported ACBA WAY4 secretKeyFormat "${keyFormat}". Expected "auto", "hex", or "raw".`,
+  );
 }
 
 /** Compute an uppercase hexadecimal HMAC `P_SIGN` using Web Crypto (`crypto.subtle`). */

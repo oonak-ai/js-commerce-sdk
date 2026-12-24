@@ -111,6 +111,9 @@ export async function buildAmeriaOpaque(
   vposOrderId: number,
   secret: string,
 ): Promise<string> {
+  if (secret.trim() === '') {
+    throw new Error('Ameriabank Opaque signing secret must not be empty.');
+  }
   const payload = `${Math.trunc(orderId)}:${Math.trunc(vposOrderId)}`;
   const sig = (await hmacSha256Hex(payload, secret)).slice(0, 16);
   return `${payload}:${sig}`;
@@ -118,7 +121,7 @@ export async function buildAmeriaOpaque(
 
 /** Verify an HMAC-SHA256 authenticated `Opaque` value returned by Ameriabank. */
 export async function verifyAmeriaOpaque(opaque: string, secret: string): Promise<boolean> {
-  if (secret === '') return false;
+  if (secret.trim() === '') return false;
   const parts = opaque.split(':');
   if (parts.length !== 3) return false;
   const orderId = Number.parseInt(parts[0]!, 10);

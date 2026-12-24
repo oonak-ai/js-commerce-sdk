@@ -59,9 +59,13 @@ export function computeTelcellRequestCode(params: {
   issuerIdBase64: string;
   validDays: string;
 }): string {
+  const cleanedKey = params.shopKey.trim();
+  if (cleanedKey === '') {
+    throw new Error('Telcell shopKey must not be empty.');
+  }
   return md5Hex(
-    params.shopKey +
-      params.issuer +
+    cleanedKey +
+      params.issuer.trim() +
       params.currency +
       params.price +
       params.productBase64 +
@@ -84,8 +88,12 @@ export function computeTelcellCallbackChecksum(params: {
   time: string;
   status: string;
 }): string {
+  const cleanedKey = params.shopKey.trim();
+  if (cleanedKey === '') {
+    throw new Error('Telcell shopKey must not be empty.');
+  }
   return md5Hex(
-    params.shopKey +
+    cleanedKey +
       params.invoice +
       params.issuerId +
       params.paymentId +

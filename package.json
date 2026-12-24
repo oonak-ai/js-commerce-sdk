@@ -1,6 +1,6 @@
 {
   "name": "@oonak/commerce-sdk",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Zero-dependency TypeScript SDK for HDM.TAX fiscal e-receipts and all 9 Armenian payment gateways (ACBA WAY4, Ameriabank vPOS, Inecobank, ArCa IPay / AraratBank / Converse / ArmEconomBank, Idram, Telcell, FastShift) in Node.js, Next.js, Bun, and Edge runtimes.",
   "keywords": [
     "oonak",

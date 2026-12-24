@@ -47,7 +47,12 @@ export interface AcbaWay4CheckoutForm {
 
 export interface AcbaWay4CheckoutError {
   ok: false;
-  code: 'NOT_CONFIGURED' | 'UNSUPPORTED_CURRENCY' | 'INVALID_AMOUNT';
+  code:
+    | 'NOT_CONFIGURED'
+    | 'INVALID_CONFIGURATION'
+    | 'UNSUPPORTED_CURRENCY'
+    | 'INVALID_AMOUNT'
+    | 'INVALID_ORDER_ID';
   message: string;
 }
 

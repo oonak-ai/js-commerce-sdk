@@ -20,7 +20,7 @@ export function redactString(text: string, secrets: readonly string[] = []): str
     }
   }
   return result.replace(
-    /(X-Api-Token|Authorization)\s*[:=]\s*([^\s,;"']+)/gi,
+    /(X-Api-Token|Authorization)\s*[:=]\s*(?:(?:Bearer|Basic|Token|ApiKey)\s+)?([^\s,;"']+)/gi,
     `$1: ${REDACTED_PLACEHOLDER}`,
   );
 }

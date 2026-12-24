@@ -22,9 +22,24 @@ import type {
   RefundRequestInput,
 } from './types.js';
 
-export const USER_AGENT = 'OonaTools-JS-CommerceSDK/0.2.0';
+export const USER_AGENT = 'OonaTools-JS-CommerceSDK/0.2.1';
 const DEFAULT_BASE_URL = 'https://hdm.tax';
 const SUPPORTED_LANGUAGES = new Set<HdmLanguage>(['hy', 'en', 'ru']);
+const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
+const SAFE_PATH_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
+
+function normalizeIdempotencyKey(key: string | null | undefined): string | null {
+  if (key === null || key === undefined) return null;
+  if (CONTROL_CHARS_RE.test(key)) {
+    throw HdmTaxError.validation('Idempotency-Key contains invalid control characters.');
+  }
+  const trimmed = key.trim();
+  if (trimmed === '') return null;
+  if (trimmed.length > 255) {
+    throw HdmTaxError.validation('Idempotency-Key must be at most 255 characters long.');
+  }
+  return trimmed;
+}
 
 function normalizeEnvironment(env: string | undefined): HdmEnvironment {
   const normalized = (env ?? 'sandbox').trim().toLowerCase();
@@ -60,10 +75,10 @@ function resolveReceiptStatus(
 ): ReceiptStatus {
   const normalized = apiStatus ? apiStatus.trim().toLowerCase() : '';
   if (normalized !== '') {
-    if (normalized === 'returned' || normalized === 'fully_returned' || normalized === 'refunded') {
+    if (success && (normalized === 'returned' || normalized === 'fully_returned' || normalized === 'refunded')) {
       return 'refunded';
     }
-    if (normalized === 'printed' || normalized === 'completed' || normalized === 'confirmed') {
+    if (success && (normalized === 'printed' || normalized === 'completed' || normalized === 'confirmed')) {
       return isRefund ? 'refunded' : 'confirmed';
     }
     if (
@@ -241,7 +256,10 @@ function serializeReceiptRequest(input: ReceiptRequestInput): Record<string, unk
     }
   }
 
-  const uniqueCode = validateUniqueCode(input.uniqueCode);
+  const idempotencyKey = normalizeIdempotencyKey(input.idempotencyKey);
+  const rawUnique = (input.uniqueCode ?? '').trim();
+  const uniqueCode =
+    rawUnique !== '' || idempotencyKey === null ? validateUniqueCode(input.uniqueCode ?? '') : null;
   const partnerTin = validatePartnerTin(input.partnerTin);
   const eMarks = validateEmarks(input.eMarks ?? []);
 
@@ -252,9 +270,11 @@ function serializeReceiptRequest(input: ReceiptRequestInput): Record<string, unk
     cashAmount,
     partialAmount,
     prePaymentAmount,
-    uniqueCode,
     items: serializedItems.map((entry) => entry.payload),
   };
+  if (uniqueCode !== null) {
+    payload.uniqueCode = uniqueCode;
+  }
 
   if (additionalDiscount !== null && additionalDiscountType !== null) {
     payload.additionalDiscount = additionalDiscount;
@@ -331,7 +351,10 @@ function serializeRefundRequest(input: RefundRequestInput): Record<string, unkno
     throw HdmTaxError.validation('Total refund amount must be greater than zero.');
   }
 
-  const uniqueCode = validateUniqueCode(input.uniqueCode);
+  const idempotencyKey = normalizeIdempotencyKey(input.idempotencyKey);
+  const rawUnique = (input.uniqueCode ?? '').trim();
+  const uniqueCode =
+    rawUnique !== '' || idempotencyKey === null ? validateUniqueCode(input.uniqueCode ?? '') : null;
   const emarks = validateEmarks(input.emarks ?? []);
 
   const payload: Record<string, unknown> = {
@@ -339,9 +362,11 @@ function serializeRefundRequest(input: RefundRequestInput): Record<string, unkno
     cardAmountForReturn,
     cashAmountForReturn,
     prePaymentAmountForReturn,
-    uniqueCode,
     returnItemList,
   };
+  if (uniqueCode !== null) {
+    payload.uniqueCode = uniqueCode;
+  }
   if (emarks.length > 0) {
     payload.emarks = emarks;
   }
@@ -531,31 +556,51 @@ export class HdmTaxClient {
   }
 
   endpointUrl(path: string, environment?: HdmEnvironment): string {
-    if (path.includes('..') || /[\r\n\0]/.test(path)) {
-      throw HdmTaxError.validation('Endpoint path contains invalid traversal or control characters.');
+    if (
+      path === '' ||
+      path.includes('..') ||
+      path.includes('\\') ||
+      path.includes('?') ||
+      path.includes('#') ||
+      path.includes('%') ||
+      CONTROL_CHARS_RE.test(path)
+    ) {
+      throw HdmTaxError.validation(
+        'Endpoint path contains invalid traversal, query/fragment, or control characters.',
+      );
+    }
+    const stripped = path.replace(/^\/+/, '');
+    const segments = stripped !== '' ? stripped.split('/') : [];
+    if (
+      segments.length === 0 ||
+      segments.some((seg) => seg === '' || seg === '.' || seg === '..' || !SAFE_PATH_SEGMENT_RE.test(seg))
+    ) {
+      throw HdmTaxError.validation('Endpoint path contains invalid path segments.');
     }
     const env = environment ? normalizeEnvironment(environment) : this.environment;
     this.assertValidBaseUrl(env);
-    return `${this.baseUrl}${pathPrefixFor(env)}/${path.replace(/^\/+/, '')}`;
+    return `${this.baseUrl}${pathPrefixFor(env)}/${stripped}`;
   }
 
   async print(request: ReceiptRequestInput): Promise<ReceiptResponse> {
     const language = normalizeLanguage(request.language) ?? this.defaultLanguage;
+    const idempotencyKey = normalizeIdempotencyKey(request.idempotencyKey);
     const payload = serializeReceiptRequest(request);
-    return this.send('POST', 'print', payload, language, false);
+    return this.send('POST', 'print', payload, language, false, idempotencyKey);
   }
 
   async refund(request: RefundRequestInput): Promise<ReceiptResponse> {
     const language = normalizeLanguage(request.language) ?? this.defaultLanguage;
+    const idempotencyKey = normalizeIdempotencyKey(request.idempotencyKey);
     const payload = serializeRefundRequest(request);
-    return this.send('POST', 'refund', payload, language, true);
+    return this.send('POST', 'refund', payload, language, true, idempotencyKey);
   }
 
   async get(hdmId: number): Promise<ReceiptResponse> {
     if (!Number.isSafeInteger(hdmId) || hdmId <= 0) {
       throw HdmTaxError.validation('The HDM receipt ID must be a positive integer.');
     }
-    return this.send('GET', String(hdmId), null, null, false);
+    return this.send('GET', String(hdmId), null, null, false, null);
   }
 
   /**
@@ -644,6 +689,7 @@ export class HdmTaxClient {
     payload: Record<string, unknown> | null,
     language: HdmLanguage | null,
     isRefund: boolean,
+    idempotencyKey: string | null = null,
   ): Promise<ReceiptResponse> {
     this.assertValidBaseUrl(this.environment);
     const token = this.requireToken(this.environment);
@@ -654,7 +700,7 @@ export class HdmTaxClient {
     try {
       response = await this.fetchImpl(url, {
         method,
-        headers: this.buildHeaders(token, language, method === 'POST'),
+        headers: this.buildHeaders(token, language, method === 'POST', idempotencyKey),
         body: method === 'POST' ? JSON.stringify(payload ?? {}) : undefined,
         redirect: 'error',
         signal: AbortSignal.timeout(this.timeoutMs),
@@ -712,6 +758,7 @@ export class HdmTaxClient {
     token: string,
     language: HdmLanguage | null,
     hasJsonBody: boolean,
+    idempotencyKey: string | null = null,
   ): Record<string, string> {
     const headers: Record<string, string> = {
       'X-Api-Token': token,
@@ -723,6 +770,9 @@ export class HdmTaxClient {
     }
     if (language !== null) {
       headers['X-Language'] = language;
+    }
+    if (idempotencyKey !== null) {
+      headers['Idempotency-Key'] = idempotencyKey;
     }
     return headers;
   }

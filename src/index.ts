@@ -1,5 +1,6 @@
 export * from './currency.js';
 export * from './payments/types.js';
+export * from './payments/settlement.js';
 export * from './hdm/index.js';
 export * from './acba-way4/index.js';
 export * from './ameria-vpos/index.js';

@@ -57,10 +57,15 @@ export function computeIdramChecksum(params: {
   transId: string;
   transDate: string;
 }): string {
+  const cleanedAccount = params.recAccount.trim();
+  const cleanedSecret = params.secretKey.trim();
+  if (cleanedAccount === '' || cleanedSecret === '') {
+    throw new Error('Idram recAccount and secretKey must not be empty.');
+  }
   const source = [
-    params.recAccount,
+    cleanedAccount,
     params.amount,
-    params.secretKey,
+    cleanedSecret,
     params.billNo,
     params.payerAccount,
     params.transId,

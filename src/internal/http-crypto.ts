@@ -31,7 +31,12 @@ export function utf8ToBase64(value: string): string {
   return out;
 }
 
+const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
+
 export async function hmacSha256Hex(message: string, secret: string): Promise<string> {
+  if (secret.trim() === '') {
+    throw new Error('HMAC-SHA256 secret must not be empty.');
+  }
   const keyBytes = encoder.encode(secret);
   const keyBuf = new ArrayBuffer(keyBytes.byteLength);
   new Uint8Array(keyBuf).set(keyBytes);
@@ -57,16 +62,48 @@ export async function hmacSha256Hex(message: string, secret: string): Promise<st
 
 export function normalizeHttpsBaseUrl(url: string, label: string): string {
   const trimmed = url.trim().replace(/\/+$/, '');
+  if (trimmed === '' || CONTROL_CHARS_RE.test(trimmed)) {
+    throw new Error(`${label} base URL is not a valid URL: "${url}".`);
+  }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
     throw new Error(`${label} base URL is not a valid URL: "${url}".`);
   }
-  if (parsed.protocol !== 'https:') {
+  if (parsed.protocol !== 'https:' || parsed.hostname === '') {
     throw new Error(`${label} base URL must use HTTPS (got "${parsed.protocol}").`);
   }
+  if (
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.search !== '' ||
+    parsed.hash !== '' ||
+    trimmed.includes('?') ||
+    trimmed.includes('#')
+  ) {
+    throw new Error(`${label} base URL must not contain userinfo, query parameters, or fragments.`);
+  }
   return trimmed;
+}
+
+export function isSafeHttpsRedirectUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (trimmed === '' || CONTROL_CHARS_RE.test(trimmed)) {
+    return false;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  return (
+    parsed.protocol === 'https:' &&
+    parsed.hostname !== '' &&
+    parsed.username === '' &&
+    parsed.password === ''
+  );
 }
 
 export function appendQueryParams(baseUrl: string, params: Record<string, string>): string {
@@ -115,7 +152,7 @@ export async function requestJson(
     const response = await fetchImpl(url, {
       method: init.method,
       headers: {
-        Accept: 'application/json',
+        Accept: 'application/json, text/plain, */*',
         ...(init.headers ?? {}),
       },
       body: init.body,

@@ -1,4 +1,5 @@
 import { formatDecimal, isSupportedCurrency, normalizeCurrency } from '../currency.js';
+import { normalizeHttpsBaseUrl } from '../internal/http-crypto.js';
 import {
   AUTH_REQUEST_FIELDS,
   generateNonce,
@@ -89,8 +90,8 @@ function buildMInfo(extra?: AcbaWay4CheckoutInput['extra']): string {
 
 function resolveGatewayUrl(config: AcbaWay4Config): string {
   const explicit = (config.gatewayUrl ?? '').trim();
-  if (explicit !== '') return explicit;
-  return config.environment === 'live' ? DEFAULT_LIVE_URL : DEFAULT_TEST_URL;
+  const target = explicit !== '' ? explicit : config.environment === 'live' ? DEFAULT_LIVE_URL : DEFAULT_TEST_URL;
+  return normalizeHttpsBaseUrl(target, 'ACBA WAY4');
 }
 
 /** Build a signed ACBA WAY4 checkout POST payload (`formAction` + `formFields`). */
@@ -98,18 +99,27 @@ export async function buildCheckoutForm(
   config: AcbaWay4Config,
   input: AcbaWay4CheckoutInput,
 ): Promise<AcbaWay4CheckoutResult> {
-  const gatewayUrl = resolveGatewayUrl(config);
   const merchantId = config.merchantId.trim();
   const terminalId = config.terminalId.trim();
   const secretKey = config.secretKey.trim();
 
-  if (gatewayUrl === '' || merchantId === '' || terminalId === '' || secretKey === '') {
+  if (merchantId === '' || terminalId === '' || secretKey === '') {
     return {
       ok: false,
       code: 'NOT_CONFIGURED',
       message: 'ACBA Bank WAY4 credentials are incomplete for the selected environment.',
     };
   }
+
+  if (merchantId.length > 15 || terminalId.length > 8) {
+    return {
+      ok: false,
+      code: 'INVALID_CONFIGURATION',
+      message: 'ACBA Bank WAY4 merchantId must be <= 15 chars and terminalId <= 8 chars.',
+    };
+  }
+
+  const gatewayUrl = resolveGatewayUrl(config);
 
   if (!isSupportedCurrency(input.currency, SUPPORTED_CURRENCIES)) {
     return {
@@ -127,7 +137,23 @@ export async function buildCheckoutForm(
     };
   }
 
+  const formattedAmount = formatDecimal(input.amount, 2);
+  if (formattedAmount.length > 12) {
+    return {
+      ok: false,
+      code: 'INVALID_AMOUNT',
+      message: 'Payment amount exceeds ACBA WAY4 12-character AMOUNT limit.',
+    };
+  }
+
   let orderNum = String(input.orderId).replace(/\D+/g, '');
+  if (orderNum === '') {
+    return {
+      ok: false,
+      code: 'INVALID_ORDER_ID',
+      message: 'ACBA WAY4 orderId must contain at least one digit.',
+    };
+  }
   if (orderNum.length < 6) {
     orderNum = orderNum.padStart(6, '0');
   }
@@ -139,14 +165,14 @@ export async function buildCheckoutForm(
   const merchUrl = (config.merchantUrl ?? '').trim() || (input.merchantUrl ?? '');
 
   const signedFields: Record<string, string> = {
-    AMOUNT: formatDecimal(input.amount, 2).slice(0, 12),
+    AMOUNT: formattedAmount,
     CURRENCY: currencyAlpha.slice(0, 3),
     ORDER: orderNum,
     DESC: truncateAsciiSafe(input.description ?? `Order ${orderNum}`, 50),
     MERCH_NAME: truncateAsciiSafe(merchName, 50),
     MERCH_URL: merchUrl.trim().slice(0, 250),
-    MERCHANT: merchantId.slice(0, 15),
-    TERMINAL: terminalId.slice(0, 8),
+    MERCHANT: merchantId,
+    TERMINAL: terminalId,
     EMAIL: (config.notificationEmail ?? '').trim().slice(0, 80),
     TRTYPE: trtype,
     COUNTRY: (config.countryCode ?? 'AM').trim().toUpperCase().slice(0, 2),
@@ -239,6 +265,16 @@ export async function verifyCallback(
 
   if (!valid) {
     return { ...base, verified: false, approved: false, message: 'Invalid ACBA WAY4 cryptographic signature (P_SIGN).' };
+  }
+
+  const validTrtypes = new Set<string>([TRTYPE_PREAUTH, TRTYPE_SALE, TRTYPE_COMPLETION, TRTYPE_REVERSAL]);
+  if (!validTrtypes.has(data.TRTYPE ?? '')) {
+    return {
+      ...base,
+      verified: false,
+      approved: false,
+      message: `Unexpected or missing TRTYPE "${data.TRTYPE ?? ''}" in ACBA WAY4 response.`,
+    };
   }
 
   const approved = data.ACTION === '0' && (data.RC === '00' || data.RC === '0');
