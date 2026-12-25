@@ -154,10 +154,16 @@ export async function buildCheckoutForm(
       message: 'ACBA WAY4 orderId must contain at least one digit.',
     };
   }
+  if (orderNum.length > 32) {
+    return {
+      ok: false,
+      code: 'INVALID_ORDER_ID',
+      message: 'ACBA WAY4 orderId must not exceed 32 digits.',
+    };
+  }
   if (orderNum.length < 6) {
     orderNum = orderNum.padStart(6, '0');
   }
-  orderNum = orderNum.slice(0, 32);
 
   const trtype = config.transactionMode === 'preauth' ? TRTYPE_PREAUTH : TRTYPE_SALE;
   const currencyAlpha = normalizeCurrency(input.currency) ?? '';

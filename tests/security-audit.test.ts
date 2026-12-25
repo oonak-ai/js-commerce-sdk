@@ -15,6 +15,9 @@ import {
   computeTelcellCallbackChecksum,
   computeTelcellRequestCode,
   normalizeAlgorithm,
+  parseArcaOrderStatus,
+  parseInecoOrderStatus,
+  redactRecord,
   redactString,
   resolveKeyBytes,
   signFields,
@@ -25,7 +28,7 @@ import {
   verifySettlement,
   type PaymentStatusResult,
 } from '../dist/esm/index.js';
-import { isSafeHttpsRedirectUrl, normalizeHttpsBaseUrl } from '../dist/esm/internal/http-crypto.js';
+import { isSafeHttpsRedirectUrl, normalizeHttpsBaseUrl, requestJson } from '../dist/esm/internal/http-crypto.js';
 
 describe('Security parity & Idempotency-Key audit', () => {
   it('redacts Authorization Bearer/Basic/Token/ApiKey credentials', () => {
@@ -274,5 +277,164 @@ describe('Security parity & Idempotency-Key audit', () => {
         status: 'PAID',
       }),
     );
+  });
+
+  it('disables redirects and redacts credentials in requestJson() errors', async () => {
+    let seenRedirect: RequestRedirect | undefined;
+    const okRes = await requestJson(
+      async (_url, init) => {
+        seenRedirect = init?.redirect;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+      'https://bank.am/api',
+      { method: 'GET', headers: { Authorization: 'Bearer super_secret_tok' } },
+      'TestBank',
+    );
+    assert.equal(okRes.ok, true);
+    assert.equal(seenRedirect, 'error');
+
+    const failRes = await requestJson(
+      async () => {
+        throw new Error(
+          'connect failed to https://admin:s3cr3t@bank.am/api?token=qtok123&password=pw999&api_key=ak777 with Bearer super_secret_tok',
+        );
+      },
+      'https://bank.am/api',
+      { method: 'GET', headers: { Authorization: 'Bearer super_secret_tok' } },
+      'TestBank',
+    );
+    assert.equal(failRes.ok, false);
+    assert.equal(failRes.error.includes('s3cr3t'), false);
+    assert.equal(failRes.error.includes('qtok123'), false);
+    assert.equal(failRes.error.includes('pw999'), false);
+    assert.equal(failRes.error.includes('ak777'), false);
+    assert.equal(failRes.error.includes('super_secret_tok'), false);
+  });
+
+  it('fails closed in ArCa and Ineco when errorCode/ErrorCode is missing or empty', () => {
+    const arcaMissing = parseArcaOrderStatus({ orderStatus: 2, amount: 10000 }, 'arca-1');
+    assert.equal(arcaMissing.verified, false);
+    assert.equal(arcaMissing.status, 'failed');
+
+    const arcaEmpty = parseArcaOrderStatus({ errorCode: '', orderStatus: 2 }, 'arca-2');
+    assert.equal(arcaEmpty.verified, false);
+    assert.equal(arcaEmpty.status, 'failed');
+
+    const inecoMissing = parseInecoOrderStatus({ orderStatus: 2, amount: 10000 }, 'ineco-1');
+    assert.equal(inecoMissing.verified, false);
+    assert.equal(inecoMissing.status, 'failed');
+
+    const inecoEmpty = parseInecoOrderStatus({ ErrorCode: '   ', orderStatus: 2 }, 'ineco-2');
+    assert.equal(inecoEmpty.verified, false);
+    assert.equal(inecoEmpty.status, 'failed');
+  });
+
+  it('rejects FastShift path traversal, invalid orderNumber, and control chars in bearerToken', async () => {
+    assert.throws(() => new FastshiftClient({ bearerToken: 'tok\r\nX-Inject: 1' }));
+    assert.throws(() => new FastshiftClient({ bearerToken: 'tok\t' }));
+
+    const fs = new FastshiftClient({
+      bearerToken: 'valid-token',
+      fetch: async () => new Response(JSON.stringify({ status: 'OK', data: {} }), { status: 200 }),
+    });
+
+    for (const badOrder of ['.', '..', '../admin', 'a/b', 'a\\b', 'ord\n1', 'ord\x7f1']) {
+      const reg = await fs.registerOrder({
+        orderNumber: badOrder,
+        amount: 1000,
+        callbackUrl: 'https://shop.am/cb',
+      });
+      assert.equal(reg.ok, false);
+      assert.equal(reg.code, 'INVALID_ORDER_NUMBER');
+
+      const st = await fs.getOrderStatus(badOrder);
+      assert.equal(st.verified, false);
+      assert.equal(st.status, 'rejected');
+
+      const cb = await fs.verifyCallback({ order_number: badOrder });
+      assert.equal(cb.verified, false);
+      assert.equal(cb.status, 'rejected');
+    }
+  });
+
+  it('rejects oversized ACBA WAY4 orderId (>32 digits) instead of silent truncation', async () => {
+    const cfg = {
+      environment: 'test' as const,
+      merchantId: '340000336',
+      terminalId: '34540336',
+      secretKey: '00112233445566778899AABBCCDDEEFF',
+      macAlgorithm: 'sha256',
+    };
+    const res = await buildCheckoutForm(cfg, {
+      orderId: '1'.repeat(33),
+      amount: 1000,
+      currency: 'AMD',
+      returnUrl: 'https://shop.am/cb',
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'INVALID_ORDER_ID');
+  });
+
+  it('enforces strict HDM success === true, status alignment, pre-trim control char checks, and expanded redaction', async () => {
+    // Non-boolean truthy success ("false") must fail
+    const strSuccessClient = new HdmTaxClient({
+      environment: 'sandbox',
+      tokens: { sandbox: 'sb-tok' },
+      fetch: async () =>
+        new Response(JSON.stringify({ success: 'false', status: 'printed', hdm_id: 1 }), { status: 200 }),
+    });
+    const r1 = await strSuccessClient.get(1);
+    assert.equal(r1.success, false);
+    assert.equal(r1.status, 'failed');
+
+    // success: true with status: 'failed' or 'pending' must align success = false
+    const mismatchClient = new HdmTaxClient({
+      environment: 'sandbox',
+      tokens: { sandbox: 'sb-tok' },
+      fetch: async () =>
+        new Response(JSON.stringify({ success: true, status: 'pending', hdm_id: 2 }), { status: 200 }),
+    });
+    const r2 = await mismatchClient.get(2);
+    assert.equal(r2.status, 'pending_confirmation');
+    assert.equal(r2.success, false);
+
+    // Pre-trim trailing \n / \t control chars in tokens and baseUrl must be rejected
+    const badTokClient = new HdmTaxClient({
+      environment: 'sandbox',
+      tokens: { sandbox: 'sb-tok\n' },
+      fetch: async () => new Response('{}', { status: 200 }),
+    });
+    await assert.rejects(() => badTokClient.get(1), HdmTaxError);
+
+    const badUrlClient = new HdmTaxClient({
+      baseUrl: 'https://hdm.tax\t',
+      environment: 'sandbox',
+      tokens: { sandbox: 'sb-tok' },
+      fetch: async () => new Response('{}', { status: 200 }),
+    });
+    assert.throws(() => badUrlClient.endpointUrl('print'), HdmTaxError);
+
+    // Expanded redactor checks
+    const redactedStr = redactString(
+      'https://alice:hunter2@hdm.tax/api?token=t1&password=p2&api_key=k3 Bearer standalone_tok Basic dXNlcjpwYXNz',
+    );
+    for (const leaked of ['alice', 'hunter2', 't1', 'p2', 'k3', 'standalone_tok', 'dXNlcjpwYXNz']) {
+      assert.equal(redactedStr.includes(leaked), false, `Expected "${leaked}" to be redacted in "${redactedStr}"`);
+    }
+
+    const redactedRec = redactRecord({
+      api_key: 'k1',
+      apikey: 'k2',
+      'x-api-key': 'k3',
+      access_token: 'at1',
+      refresh_token: 'rt1',
+      client_secret: 'cs1',
+      private_key: 'pk1',
+      cookie: 'sid=abc',
+      'set-cookie': 'sid=def',
+    });
+    for (const val of Object.values(redactedRec)) {
+      assert.equal(val, '[REDACTED]');
+    }
   });
 });

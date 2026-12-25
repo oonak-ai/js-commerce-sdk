@@ -132,7 +132,7 @@ export function parseArcaOrderStatus(
   pgOrderId: string,
   fallbackOrderNumber = '',
 ): PaymentStatusResult {
-  const ec = readStr(data, 'errorCode', 'ErrorCode') || '0';
+  const ec = readStr(data, 'errorCode', 'ErrorCode');
   const em = readStr(data, 'errorMessage', 'ErrorMessage');
   const rawOrderStatus = data.orderStatus ?? data.OrderStatus;
   const orderStatus =
@@ -174,13 +174,16 @@ export function parseArcaOrderStatus(
   const rawCurr = readStr(data, 'currency', 'currencyCode');
   const currency = rawCurr !== '' ? normalizeCurrency(rawCurr) : null;
 
-  if (ec !== '0' && ec !== '') {
+  if (ec !== '0') {
     return makeFailedStatus({
       gatewayOrderId: orderNumber,
       paymentId: pgOrderId,
       actionCode,
       responseCode: ec,
-      message: em || actionDesc || `BPC IPay error code ${ec}.`,
+      message:
+        ec === ''
+          ? em || actionDesc || 'BPC IPay status response did not include an errorCode field.'
+          : em || actionDesc || `BPC IPay error code ${ec}.`,
       raw: { ...data },
     });
   }
@@ -344,16 +347,19 @@ export class ArcaIpayClient {
     }
 
     const data = resp.data;
-    const errorCode = data.errorCode !== undefined && data.errorCode !== null ? Number(data.errorCode) : 0;
+    const hasErrorCode =
+      (data.errorCode !== undefined && data.errorCode !== null) ||
+      (data.ErrorCode !== undefined && data.ErrorCode !== null);
+    const ecStr = readStr(data, 'errorCode', 'ErrorCode');
     const errorMessage = readStr(data, 'errorMessage', 'ErrorMessage');
     const pgOrderId = readStr(data, 'orderId');
     const formUrl = readStr(data, 'formUrl');
 
-    if (errorCode !== 0 || pgOrderId === '' || formUrl === '') {
+    if ((hasErrorCode && ecStr !== '0') || pgOrderId === '' || formUrl === '') {
       return {
         ok: false,
-        code: String(errorCode),
-        message: `${this.bankName} order registration failed: ${errorMessage || `errorCode ${errorCode}`}`,
+        code: ecStr || 'REGISTER_FAILED',
+        message: `${this.bankName} order registration failed: ${errorMessage || `errorCode ${ecStr || 'missing'}`}`,
         raw: data,
       };
     }

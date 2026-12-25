@@ -1,3 +1,4 @@
+import { redactString } from '../hdm/redactor.js';
 import type { FetchLike } from '../hdm/types.js';
 
 const encoder = new TextEncoder();
@@ -61,8 +62,11 @@ export async function hmacSha256Hex(message: string, secret: string): Promise<st
 }
 
 export function normalizeHttpsBaseUrl(url: string, label: string): string {
+  if (CONTROL_CHARS_RE.test(url)) {
+    throw new Error(`${label} base URL contains invalid control characters.`);
+  }
   const trimmed = url.trim().replace(/\/+$/, '');
-  if (trimmed === '' || CONTROL_CHARS_RE.test(trimmed)) {
+  if (trimmed === '' || trimmed.includes('\\')) {
     throw new Error(`${label} base URL is not a valid URL: "${url}".`);
   }
   let parsed: URL;
@@ -77,6 +81,7 @@ export function normalizeHttpsBaseUrl(url: string, label: string): string {
   if (
     parsed.username !== '' ||
     parsed.password !== '' ||
+    trimmed.includes('@') ||
     parsed.search !== '' ||
     parsed.hash !== '' ||
     trimmed.includes('?') ||
@@ -88,8 +93,11 @@ export function normalizeHttpsBaseUrl(url: string, label: string): string {
 }
 
 export function isSafeHttpsRedirectUrl(url: string): boolean {
+  if (CONTROL_CHARS_RE.test(url)) {
+    return false;
+  }
   const trimmed = url.trim();
-  if (trimmed === '' || CONTROL_CHARS_RE.test(trimmed)) {
+  if (trimmed === '' || trimmed.includes('\\')) {
     return false;
   }
   let parsed: URL;
@@ -148,6 +156,20 @@ export async function requestJson(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
+  const secrets: string[] = [];
+  if (init.headers) {
+    for (const [k, v] of Object.entries(init.headers)) {
+      const lk = k.toLowerCase();
+      if ((lk === 'authorization' || lk === 'x-api-token' || lk === 'x-api-key') && v.trim() !== '') {
+        secrets.push(v);
+        const stripped = v.replace(/^(?:Bearer|Basic|Token|ApiKey)\s+/i, '').trim();
+        if (stripped !== '' && stripped !== v) {
+          secrets.push(stripped);
+        }
+      }
+    }
+  }
+
   try {
     const response = await fetchImpl(url, {
       method: init.method,
@@ -156,6 +178,7 @@ export async function requestJson(
         ...(init.headers ?? {}),
       },
       body: init.body,
+      redirect: 'error',
       signal: controller.signal,
     });
 
@@ -183,12 +206,13 @@ export async function requestJson(
       error: '',
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const safeMsg = redactString(rawMsg, secrets);
     return {
       ok: false,
       httpStatus: 0,
       data: {},
-      error: `Could not connect to ${gatewayLabel}: ${msg}`,
+      error: `Could not connect to ${gatewayLabel}: ${safeMsg}`,
     };
   } finally {
     clearTimeout(timer);

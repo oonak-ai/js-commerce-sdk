@@ -90,7 +90,7 @@ export function parseInecoOrderStatus(
   pgOrderId: string,
   fallbackOrderNumber = '',
 ): PaymentStatusResult {
-  const ec = readStr(data, 'errorCode', 'ErrorCode') || '0';
+  const ec = readStr(data, 'errorCode', 'ErrorCode');
   const em = readStr(data, 'errorMessage', 'ErrorMessage');
   const rawOrderStatus = data.orderStatus ?? data.OrderStatus;
   const orderStatus =
@@ -129,13 +129,16 @@ export function parseInecoOrderStatus(
   const amount = Number.isFinite(parsedMinor) ? Number((parsedMinor / 100).toFixed(2)) : null;
   const currency = data.currency !== undefined && data.currency !== null ? normalizeCurrency(String(data.currency)) : null;
 
-  if (ec !== '0' && ec !== '') {
+  if (ec !== '0') {
     return makeFailedStatus({
       gatewayOrderId: orderNumber,
       paymentId: pgOrderId,
       actionCode,
       responseCode: ec,
-      message: em || actionDesc || `Inecobank error code ${ec}.`,
+      message:
+        ec === ''
+          ? em || actionDesc || 'Inecobank status response did not include an errorCode field.'
+          : em || actionDesc || `Inecobank error code ${ec}.`,
       raw: { ...data },
     });
   }
@@ -290,16 +293,19 @@ export class InecoClient {
     }
 
     const data = resp.data;
-    const errorCode = data.errorCode !== undefined && data.errorCode !== null ? Number(data.errorCode) : 0;
+    const hasErrorCode =
+      (data.errorCode !== undefined && data.errorCode !== null) ||
+      (data.ErrorCode !== undefined && data.ErrorCode !== null);
+    const ecStr = readStr(data, 'errorCode', 'ErrorCode');
     const errorMessage = readStr(data, 'errorMessage', 'ErrorMessage');
     const pgOrderId = readStr(data, 'orderId');
     const formUrl = readStr(data, 'formUrl');
 
-    if (errorCode !== 0 || pgOrderId === '' || formUrl === '') {
+    if ((hasErrorCode && ecStr !== '0') || pgOrderId === '' || formUrl === '') {
       return {
         ok: false,
-        code: String(errorCode),
-        message: `Inecobank registration failed: ${errorMessage || `errorCode ${errorCode}`}`,
+        code: ecStr || 'REGISTER_FAILED',
+        message: `Inecobank registration failed: ${errorMessage || `errorCode ${ecStr || 'missing'}`}`,
         raw: data,
       };
     }

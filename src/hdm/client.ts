@@ -22,7 +22,7 @@ import type {
   RefundRequestInput,
 } from './types.js';
 
-export const USER_AGENT = 'OonaTools-JS-CommerceSDK/0.2.1';
+export const USER_AGENT = 'OonaTools-JS-CommerceSDK/0.2.2';
 const DEFAULT_BASE_URL = 'https://hdm.tax';
 const SUPPORTED_LANGUAGES = new Set<HdmLanguage>(['hy', 'en', 'ru']);
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
@@ -457,13 +457,14 @@ function parseReceiptResponse(
   const safeBody = redactRecord(body, secrets);
   const data = isPlainRecord(safeBody.data) ? safeBody.data : {};
 
-  const success = httpStatus === 200 && Boolean(safeBody.success);
+  const rawSuccess = httpStatus === 200 && safeBody.success === true;
   const isServerError = httpStatus >= 500;
   const autoRetry = Boolean(safeBody.auto_retry);
-  const pendingFlag = Boolean(safeBody.pending_confirmation) || (isServerError && !success);
+  const pendingFlag = Boolean(safeBody.pending_confirmation) || (isServerError && !rawSuccess);
 
   const apiStatus = typeof safeBody.status === 'string' ? safeBody.status : null;
-  const status = resolveReceiptStatus(apiStatus, success, pendingFlag, autoRetry, isRefund);
+  const status = resolveReceiptStatus(apiStatus, rawSuccess, pendingFlag, autoRetry, isRefund);
+  const success = rawSuccess && (status === 'confirmed' || status === 'refunded');
 
   const hdmIdRaw = safeBody.hdm_id;
   const hdmId =
@@ -530,11 +531,11 @@ export class HdmTaxClient {
   private readonly fetchImpl: FetchLike;
 
   constructor(options: HdmTaxClientOptions = {}) {
-    this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).trim().replace(/\/+$/, '');
+    this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/^ +| +$/g, '').replace(/\/+$/, '');
     this.environment = normalizeEnvironment(options.environment);
     this.tokens = {
-      sandbox: (options.tokens?.sandbox ?? '').trim(),
-      live: (options.tokens?.live ?? '').trim(),
+      sandbox: (options.tokens?.sandbox ?? '').replace(/^ +| +$/g, ''),
+      live: (options.tokens?.live ?? '').replace(/^ +| +$/g, ''),
     };
     this.defaultLanguage = normalizeLanguage(options.language ?? 'hy') ?? 'hy';
     const rawTimeout = options.timeoutMs ?? 30_000;
@@ -782,9 +783,15 @@ export class HdmTaxClient {
     if (this.baseUrl === '') {
       throw HdmTaxError.invalidConfiguration('HDM.TAX baseUrl is not configured.', secrets);
     }
-    if (/[\r\n\0]/.test(this.baseUrl)) {
+    if (CONTROL_CHARS_RE.test(this.baseUrl)) {
       throw HdmTaxError.invalidConfiguration(
         'HDM.TAX baseUrl contains invalid control characters.',
+        secrets,
+      );
+    }
+    if (this.baseUrl.includes('\\')) {
+      throw HdmTaxError.invalidConfiguration(
+        'HDM.TAX baseUrl must not contain backslashes.',
         secrets,
       );
     }
@@ -810,6 +817,7 @@ export class HdmTaxClient {
     if (
       parsed.username !== '' ||
       parsed.password !== '' ||
+      this.baseUrl.includes('@') ||
       parsed.search !== '' ||
       parsed.hash !== '' ||
       this.baseUrl.includes('?') ||
@@ -845,7 +853,7 @@ export class HdmTaxClient {
         secrets,
       );
     }
-    if (/[\r\n\0]/.test(token)) {
+    if (CONTROL_CHARS_RE.test(token)) {
       throw HdmTaxError.invalidConfiguration(
         `HDM.TAX API token for "${environment}" environment contains invalid control characters.`,
         secrets,

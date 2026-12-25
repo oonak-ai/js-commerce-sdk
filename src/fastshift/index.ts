@@ -158,6 +158,19 @@ export function parseFastshiftStatusResponse(
   };
 }
 
+const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
+
+function isSafeFastshiftOrderNumber(value: string): boolean {
+  if (CONTROL_CHARS_RE.test(value)) {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (trimmed === '') {
+    return false;
+  }
+  return !trimmed.includes('.') && !trimmed.includes('/') && !trimmed.includes('\\');
+}
+
 /** FastShift Wallet Merchant REST API client. */
 export class FastshiftClient {
   private readonly baseUrl: string;
@@ -166,6 +179,9 @@ export class FastshiftClient {
   private readonly fetchImpl: FetchLike;
 
   constructor(config: FastshiftConfig) {
+    if (CONTROL_CHARS_RE.test(config.bearerToken)) {
+      throw new Error('FastShift bearerToken contains invalid control characters.');
+    }
     const env = config.environment ?? 'test';
     const defaultUrl = env === 'live' ? FASTSHIFT_DEFAULT_LIVE_URL : FASTSHIFT_DEFAULT_TEST_URL;
     this.baseUrl = normalizeHttpsBaseUrl(config.baseUrl ?? defaultUrl, 'FastShift');
@@ -201,7 +217,31 @@ export class FastshiftClient {
       };
     }
 
-    const orderNumber = (input.orderNumber?.trim() || generateFastshiftOrderNumber());
+    let orderNumber: string;
+    if (input.orderNumber !== undefined) {
+      if (CONTROL_CHARS_RE.test(input.orderNumber)) {
+        return {
+          ok: false,
+          code: 'INVALID_ORDER_NUMBER',
+          message: 'FastShift orderNumber contains invalid control characters.',
+        };
+      }
+      const trimmedOrder = input.orderNumber.trim();
+      if (trimmedOrder !== '') {
+        if (!isSafeFastshiftOrderNumber(input.orderNumber)) {
+          return {
+            ok: false,
+            code: 'INVALID_ORDER_NUMBER',
+            message: 'FastShift orderNumber must not contain ".", "..", "/", "\\", or control characters.',
+          };
+        }
+        orderNumber = trimmedOrder;
+      } else {
+        orderNumber = generateFastshiftOrderNumber();
+      }
+    } else {
+      orderNumber = generateFastshiftOrderNumber();
+    }
     const body = {
       order_number: orderNumber,
       amount: Math.round(input.amount),
@@ -283,6 +323,12 @@ export class FastshiftClient {
 
   /** Authoritatively query FastShift order status (`GET /vpos/order/status/{order_number}`). */
   async getOrderStatus(orderNumber: string): Promise<PaymentStatusResult> {
+    if (CONTROL_CHARS_RE.test(orderNumber)) {
+      return makeFailedStatus({
+        status: 'rejected',
+        message: 'Invalid FastShift order_number containing control characters.',
+      });
+    }
     const cleaned = orderNumber.trim();
     if (this.bearerToken === '') {
       return makeFailedStatus({
@@ -295,6 +341,13 @@ export class FastshiftClient {
       return makeFailedStatus({
         status: 'rejected',
         message: 'Missing FastShift order_number for status lookup.',
+      });
+    }
+    if (!isSafeFastshiftOrderNumber(orderNumber)) {
+      return makeFailedStatus({
+        status: 'rejected',
+        gatewayOrderId: cleaned,
+        message: 'Invalid FastShift order_number containing path traversal or separator characters.',
       });
     }
 
@@ -324,13 +377,13 @@ export class FastshiftClient {
 
   /** Verify an incoming FastShift callback/return payload via server-to-server status lookup. */
   async verifyCallback(payload: Readonly<Record<string, unknown>>): Promise<PaymentStatusResult> {
-    const orderNumber = typeof payload.order_number === 'string' ? payload.order_number.trim() : '';
-    if (orderNumber === '') {
+    const rawOrderNumber = typeof payload.order_number === 'string' ? payload.order_number : '';
+    if (rawOrderNumber.trim() === '' && !CONTROL_CHARS_RE.test(rawOrderNumber)) {
       return makeFailedStatus({
         status: 'rejected',
         message: 'Missing FastShift order_number in callback payload.',
       });
     }
-    return this.getOrderStatus(orderNumber);
+    return this.getOrderStatus(rawOrderNumber);
   }
 }
